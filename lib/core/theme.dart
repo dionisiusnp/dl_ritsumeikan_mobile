@@ -42,13 +42,28 @@ final appTheme = ThemeData(
 );
 
 Color riskColor(String level) => switch (level) {
-  'high' => const Color(0xFFD32F2F),
-  'med' => const Color(0xFFF57C00),
-  _ => const Color(0xFF388E3C),
+  'high'    => const Color(0xFFD32F2F),
+  'med'     => const Color(0xFFF57C00),
+  'unknown' => const Color(0xFF757575),
+  _         => const Color(0xFF388E3C),
 };
 
 String riskLabel(String level) => switch (level) {
-  'high' => 'Full',
-  'med' => 'Busy',
-  _ => 'Available',
+  'high'    => 'Full',
+  'med'     => 'Busy',
+  'unknown' => 'Unknown',
+  _         => 'Available',
 };
+
+/// Human-readable provenance for a prediction source.
+String dataSourceLabel(String? source) => switch (source) {
+  'model'       => 'Model prediction',
+  'baseline'    => 'Historical baseline',
+  'synthetic'   => 'Synthetic data (prototype)',
+  'unavailable' => 'No prediction available',
+  'unknown'     => 'Unknown source',
+  _             => source ?? 'Unknown source',
+};
+
+String vehicleLabel(String? vehicleType) =>
+    vehicleType == 'motorcycle' ? 'Motorcycle' : 'Bicycle';

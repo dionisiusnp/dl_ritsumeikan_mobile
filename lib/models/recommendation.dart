@@ -3,6 +3,8 @@ class RecommendationResult {
     required this.zones,
     this.recommendedZoneId,
     this.recommendedReason,
+    this.avoidZoneId,
+    this.avoidZoneCode,
     this.allFull = false,
     this.isStale = false,
     this.dataSource = 'model',
@@ -12,6 +14,8 @@ class RecommendationResult {
   final List<ZonePrediction> zones;
   final int? recommendedZoneId;
   final String? recommendedReason;
+  final int? avoidZoneId;
+  final String? avoidZoneCode;
   final bool allFull;
   final bool isStale;
   final String dataSource;
@@ -23,13 +27,16 @@ class RecommendationResult {
         .toList();
 
     final rec = j['recommended_zone'] as Map<String, dynamic>?;
+    final avoid = j['avoid_zone'] as Map<String, dynamic>?;
 
     return RecommendationResult(
       zones: zones,
-      recommendedZoneId: rec?['id'] as int?,
+      recommendedZoneId: (rec?['id'] as num?)?.toInt(),
       recommendedReason: rec?['reason'] as String?,
-      allFull: rec == null && zones.every((z) => z.level == 'high'),
-      isStale: j['stale'] as bool? ?? false,
+      avoidZoneId: (avoid?['id'] as num?)?.toInt(),
+      avoidZoneCode: avoid?['code'] as String?,
+      allFull: rec == null && zones.isNotEmpty && zones.every((z) => z.level == 'high'),
+      isStale: (j['stale'] as bool?) ?? (j['is_stale'] as bool?) ?? false,
       dataSource: j['data_source'] as String? ?? 'model',
       message: j['message'] as String?,
     );
@@ -46,6 +53,11 @@ class ZonePrediction {
     required this.ratio,
     required this.level,
     this.walkMeters,
+    this.campusId,
+    this.vehicleType,
+    this.capacitySource,
+    this.capacityConfidence,
+    this.dataSource,
   });
 
   final int id;
@@ -56,15 +68,30 @@ class ZonePrediction {
   final double ratio;
   final String level;
   final int? walkMeters;
+  final int? campusId;
+  final String? vehicleType;
+  final String? capacitySource;
+  final String? capacityConfidence;
+  final String? dataSource;
+
+  bool get isUnknown => level == 'unknown';
+  bool get hasEstimatedCapacity =>
+      capacitySource != null && capacitySource != 'measured';
 
   factory ZonePrediction.fromJson(Map<String, dynamic> j) => ZonePrediction(
-    id: j['id'] as int,
-    code: j['code'] as String,
-    name: j['name'] as String,
-    capacity: j['capacity'] as int,
-    predictedFree: j['predicted_free'] as int,
-    ratio: (j['ratio'] as num).toDouble(),
-    level: j['level'] as String,
-    walkMeters: j['walk_meters'] as int?,
-  );
+        id: (j['id'] as num).toInt(),
+        code: j['code'] as String,
+        name: j['name'] as String,
+        capacity: (j['capacity'] as num?)?.toInt() ?? 0,
+        // Guard against null — can happen when data_source = 'unavailable'
+        predictedFree: (j['predicted_free'] as num?)?.toInt() ?? 0,
+        ratio: (j['ratio'] as num?)?.toDouble() ?? 0.5,
+        level: j['level'] as String? ?? 'unknown',
+        walkMeters: (j['walk_meters'] as num?)?.toInt(),
+        campusId: (j['campus_id'] as num?)?.toInt(),
+        vehicleType: j['vehicle_type'] as String?,
+        capacitySource: j['capacity_source'] as String?,
+        capacityConfidence: j['capacity_confidence'] as String?,
+        dataSource: j['data_source'] as String?,
+      );
 }

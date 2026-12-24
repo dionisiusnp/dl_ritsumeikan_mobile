@@ -1,4 +1,4 @@
-package com.example.dl_ritsumeikan_mobile
+package com.aliriatech.bikepark
 
 import io.flutter.embedding.android.FlutterActivity
 

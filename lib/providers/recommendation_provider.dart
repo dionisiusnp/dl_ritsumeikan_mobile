@@ -1,21 +1,26 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dio/dio.dart';
-import 'package:intl/intl.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_client.dart';
 import '../models/recommendation.dart';
+import '../models/recommendation_request.dart';
 
-final _fmt = DateFormat("yyyy-MM-dd'T'HH:mm:ss");
-
-final recommendationProvider = FutureProvider.family<RecommendationResult, DateTime>(
-  (ref, arrival) async {
+final recommendationProvider =
+    FutureProvider.family<RecommendationResult, RecommendationRequest>(
+  (ref, query) async {
     final dio = ref.watch(dioProvider);
-    final timeStr = _fmt.format(arrival);
 
     try {
       final resp = await dio.get(
         '/predict/recommend',
-        queryParameters: {'target_time': timeStr},
+        queryParameters: {
+          // Send the instant with its UTC offset so the server does not have
+          // to guess the device timezone.
+          'target_time': query.arrival.toUtc().toIso8601String(),
+          if (query.campusId != null) 'campus_id': query.campusId,
+          'vehicle_type': query.vehicleType,
+          if (query.buildingId != null) 'building_id': query.buildingId,
+        },
       );
       return RecommendationResult.fromJson(resp.data as Map<String, dynamic>);
     } on DioException catch (e) {

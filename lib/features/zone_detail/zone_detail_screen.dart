@@ -3,18 +3,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/theme.dart';
+import '../../models/observation.dart';
 import '../../models/prediction.dart';
+import '../../models/recommendation_request.dart';
 import '../../providers/zone_predictions_provider.dart';
 
 class ZoneDetailScreen extends ConsumerWidget {
-  const ZoneDetailScreen({super.key, required this.zoneId, required this.arrival});
+  const ZoneDetailScreen({super.key, required this.zoneId, required this.query});
 
   final int zoneId;
-  final DateTime arrival;
+  final RecommendationRequest query;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final predictions = ref.watch(zonePredictionsProvider(zoneId));
+    final arrival = query.arrival;
+    final predictions =
+        ref.watch(zonePredictionsProvider((zoneId: zoneId, arrival: arrival)));
+    final latestObservation = ref.watch(latestObservationProvider(zoneId));
 
     return Scaffold(
       appBar: AppBar(
@@ -31,24 +36,35 @@ class ZoneDetailScreen extends ConsumerWidget {
               const Text('Could not load forecast', style: TextStyle(color: Colors.black54)),
               const SizedBox(height: 16),
               FilledButton.icon(
-                onPressed: () => ref.invalidate(zonePredictionsProvider(zoneId)),
+                onPressed: () => ref.invalidate(
+                  zonePredictionsProvider((zoneId: zoneId, arrival: arrival)),
+                ),
                 icon: const Icon(Icons.refresh_rounded),
                 label: const Text('Retry'),
               ),
             ],
           ),
         ),
-        data: (list) => _ForecastView(predictions: list, arrival: arrival),
+        data: (list) => _ForecastView(
+          predictions: list,
+          arrival: arrival,
+          latestObservation: latestObservation.valueOrNull,
+        ),
       ),
     );
   }
 }
 
 class _ForecastView extends StatelessWidget {
-  const _ForecastView({required this.predictions, required this.arrival});
+  const _ForecastView({
+    required this.predictions,
+    required this.arrival,
+    this.latestObservation,
+  });
 
   final List<Prediction> predictions;
   final DateTime arrival;
+  final Observation? latestObservation;
 
   @override
   Widget build(BuildContext context) {
@@ -61,10 +77,21 @@ class _ForecastView extends StatelessWidget {
     final timeFmt = DateFormat('HH:mm');
     final grouped = _groupByDay(predictions);
 
+    final arrivalDay = predictions
+        .where((p) =>
+            p.targetTime.year == arrival.year &&
+            p.targetTime.month == arrival.month &&
+            p.targetTime.day == arrival.day)
+        .toList()
+      ..sort((a, b) => a.targetTime.compareTo(b.targetTime));
+
+    final latest = latestObservation;
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
         _ArrivalHeader(arrival: arrival, predictions: predictions, timeFmt: timeFmt),
+        if (latest != null) _LatestObservationCard(observation: latest),
+        if (arrivalDay.length > 1) _ForecastChart(predictions: arrivalDay),
         ...grouped.entries.map((e) => _DaySection(
           date: e.key,
           predictions: e.value,
@@ -134,14 +161,18 @@ class _ArrivalHeader extends StatelessWidget {
               _RiskBadge(level: p.level),
             ],
           ),
-          if (p.dataSource != 'model')
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                '⚠️ Demo data (${p.dataSource})',
-                style: const TextStyle(fontSize: 11, color: Color(0xFFF57C00)),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              p.dataSource == 'model'
+                  ? dataSourceLabel(p.dataSource)
+                  : '⚠️ ${dataSourceLabel(p.dataSource)}',
+              style: TextStyle(
+                fontSize: 11,
+                color: p.dataSource == 'model' ? Colors.black54 : const Color(0xFFF57C00),
               ),
             ),
+          ),
         ],
       ),
     );
@@ -260,6 +291,137 @@ class _PredictionRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class _LatestObservationCard extends StatelessWidget {
+  const _LatestObservationCard({required this.observation});
+
+  final Observation observation;
+
+  @override
+  Widget build(BuildContext context) {
+    final when = observation.observedAt;
+    final whenText = when == null
+        ? ''
+        : ' · ${DateFormat('MMM d, HH:mm').format(when)}';
+    final method = observation.countingMethod == 'manual_visual'
+        ? 'Manual visual count'
+        : observation.countingMethod == 'yolo_auto_reviewed'
+            ? 'YOLO count, human-reviewed'
+            : observation.countingMethod == 'yolo_auto_unreviewed'
+                ? 'YOLO count (unreviewed)'
+                : 'Observed count';
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.black12),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.fact_check_rounded, color: Colors.black45),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Latest observed (real count)',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${observation.free} free · ${observation.occupied} occupied$whenText\n$method'
+                  '${observation.isSynthetic ? ' · synthetic' : ''}',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Simple line chart of predicted free slots for the arrival day.
+/// Drawn with a CustomPainter so no chart dependency is needed.
+class _ForecastChart extends StatelessWidget {
+  const _ForecastChart({required this.predictions});
+
+  final List<Prediction> predictions;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.black12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Predicted free spaces — arrival day',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 120,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: _ForecastLinePainter(predictions),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ForecastLinePainter extends CustomPainter {
+  _ForecastLinePainter(this.predictions);
+
+  final List<Prediction> predictions;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (predictions.length < 2) return;
+    final maxY = predictions.map((p) => p.predictedFree).reduce((a, b) => a > b ? a : b);
+    final top = maxY == 0 ? 1.0 : maxY.toDouble();
+    final points = <Offset>[];
+    for (var i = 0; i < predictions.length; i++) {
+      final x = predictions.length == 1 ? size.width / 2 : size.width * i / (predictions.length - 1);
+      final y = size.height - (predictions[i].predictedFree / top) * (size.height - 12) - 6;
+      points.add(Offset(x, y));
+    }
+
+    final line = Path()..moveTo(points.first.dx, points.first.dy);
+    for (final point in points.skip(1)) {
+      line.lineTo(point.dx, point.dy);
+    }
+    canvas.drawPath(
+      line,
+      Paint()
+        ..color = const Color(0xFFA50021)
+        ..strokeWidth = 2.5
+        ..style = PaintingStyle.stroke,
+    );
+    final dot = Paint()..color = const Color(0xFFA50021);
+    for (final point in points) {
+      canvas.drawCircle(point, 3.5, dot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ForecastLinePainter oldDelegate) =>
+      oldDelegate.predictions != predictions;
 }
 
 class _RiskBadge extends StatelessWidget {

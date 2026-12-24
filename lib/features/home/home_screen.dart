@@ -5,54 +5,90 @@ import 'package:intl/intl.dart';
 
 import '../../core/theme.dart';
 import '../../models/recommendation.dart';
+import '../../models/recommendation_request.dart';
 import '../../providers/recommendation_provider.dart';
 
 class HomeScreen extends ConsumerWidget {
-  const HomeScreen({super.key, required this.arrival});
+  const HomeScreen({super.key, required this.query});
 
-  final DateTime arrival;
+  final RecommendationRequest query;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final result = ref.watch(recommendationProvider(arrival));
+    final result = ref.watch(recommendationProvider(query));
     final timeFmt = DateFormat('HH:mm');
+    final arrival = query.arrival;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('BikePark AI'),
         actions: [
           IconButton(
+            icon: const Icon(Icons.map_rounded),
+            tooltip: 'Zone map',
+            onPressed: () => context.go('/map', extra: query),
+          ),
+          IconButton(
+            icon: const Icon(Icons.info_outline_rounded),
+            tooltip: 'How to read predictions',
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('How to read predictions'),
+                content: const Text(
+                  'Available means at least 30% of slots are predicted free at your arrival time; Busy means 10–30%; Full means under 10%.\n\n'
+                  'Zone capacities are estimates from parking photos unless the zone is marked measured.\n\n'
+                  'Predictions may come from the ML model or from a historical baseline (labelled on screen). '
+                  'Unknown means no prediction exists for that zone/time yet.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('OK'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          IconButton(
             icon: const Icon(Icons.arrow_back_rounded),
-            tooltip: 'Change arrival time',
+            tooltip: 'Change trip details',
             onPressed: () => context.go('/onboarding'),
           ),
         ],
       ),
       body: result.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => _ErrorView(error: e, onRetry: () => ref.invalidate(recommendationProvider(arrival))),
-        data: (data) => _ResultView(data: data, arrival: arrival, timeFmt: timeFmt),
+        error: (e, _) => _ErrorView(error: e, onRetry: () => ref.invalidate(recommendationProvider(query))),
+        data: (data) => _ResultView(data: data, arrival: arrival, query: query, timeFmt: timeFmt),
       ),
     );
   }
 }
 
-class _ResultView extends StatelessWidget {
+class _ResultView extends ConsumerWidget {
   const _ResultView({
     required this.data,
     required this.arrival,
+    required this.query,
     required this.timeFmt,
   });
 
   final RecommendationResult data;
   final DateTime arrival;
+  final RecommendationRequest query;
   final DateFormat timeFmt;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return RefreshIndicator(
       onRefresh: () async {
-        // No-op — user should go back and re-submit to change time
+        ref.invalidate(recommendationProvider(query));
+        try {
+          await ref.read(recommendationProvider(query).future);
+        } catch (_) {
+          // Error state renders through the provider; pull-to-refresh just retries.
+        }
       },
       child: CustomScrollView(
         slivers: [
@@ -62,16 +98,22 @@ class _ResultView extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
               child: Text(
-                'Arrival at ${timeFmt.format(arrival)}',
+                'Arrival at ${timeFmt.format(arrival)}'
+                '${query.campusName != null ? ' · ${query.campusName}' : ''}'
+                ' · ${vehicleLabel(query.vehicleType)}'
+                '${query.buildingName != null ? ' · to ${query.buildingName}' : ''}',
                 style: const TextStyle(fontSize: 13, color: Colors.black45),
               ),
             ),
           ),
-          if (data.allFull || data.recommendedZoneId == null)
+          if (data.message != null && data.zones.isNotEmpty && data.zones.every((z) => z.isUnknown))
+            const SliverToBoxAdapter(child: _NoDataBanner())
+          else if (data.allFull)
             const SliverToBoxAdapter(child: _AllFullBanner())
-          else ...[
+          else if (data.recommendedZoneId != null)
             SliverToBoxAdapter(child: _RecommendCard(data: data)),
-          ],
+          if (data.avoidZoneId != null)
+            SliverToBoxAdapter(child: _AvoidCard(data: data)),
           const SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(16, 20, 16, 8),
@@ -86,7 +128,7 @@ class _ResultView extends StatelessWidget {
             itemBuilder: (ctx, i) => _ZoneCard(
               zone: data.zones[i],
               isRecommended: data.zones[i].id == data.recommendedZoneId,
-              arrival: arrival,
+              query: query,
             ),
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
@@ -121,6 +163,35 @@ class _DataBanner extends StatelessWidget {
                   ? '⚠️ Demo data — ML model not active'
                   : '⚠️ Stale data — predictions may be outdated',
               style: const TextStyle(fontSize: 13, color: Color(0xFFE65100)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NoDataBanner extends StatelessWidget {
+  const _NoDataBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3F3F3),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.black12),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.hourglass_empty_rounded, color: Colors.black38, size: 28),
+          SizedBox(width: 16),
+          Expanded(
+            child: Text(
+              'No predictions available yet.\nCheck back in a few minutes.',
+              style: TextStyle(fontSize: 14, height: 1.5, color: Colors.black54),
             ),
           ),
         ],
@@ -213,11 +284,49 @@ class _RecommendCard extends StatelessWidget {
   }
 }
 
+class _AvoidCard extends StatelessWidget {
+  const _AvoidCard({required this.data});
+  final RecommendationResult data;
+
+  @override
+  Widget build(BuildContext context) {
+    final avoid = data.zones.where((z) => z.id == data.avoidZoneId).firstOrNull;
+    if (avoid == null) return const SizedBox.shrink();
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFEBEE),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFEF9A9A)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.block_rounded, color: Color(0xFFD32F2F), size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Avoid Zone ${avoid.code} — predicted full',
+              style: const TextStyle(fontSize: 13, color: Color(0xFFB71C1C)),
+            ),
+          ),
+          if (avoid.walkMeters != null)
+            Text(
+              '${avoid.walkMeters}m',
+              style: const TextStyle(fontSize: 12, color: Colors.black38),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ZoneCard extends StatelessWidget {
-  const _ZoneCard({required this.zone, required this.isRecommended, required this.arrival});
+  const _ZoneCard({required this.zone, required this.isRecommended, required this.query});
   final ZonePrediction zone;
   final bool isRecommended;
-  final DateTime arrival;
+  final RecommendationRequest query;
 
   @override
   Widget build(BuildContext context) {
@@ -227,7 +336,7 @@ class _ZoneCard extends StatelessWidget {
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: () => context.go('/zones/${zone.id}', extra: arrival),
+        onTap: () => context.go('/zones/${zone.id}', extra: query),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
@@ -256,7 +365,10 @@ class _ZoneCard extends StatelessWidget {
                     _OccupancyBar(ratio: zone.ratio, level: zone.level),
                     const SizedBox(height: 4),
                     Text(
-                      '${zone.predictedFree} / ${zone.capacity} free',
+                      zone.isUnknown
+                          ? 'No data — ${zone.capacity}${zone.hasEstimatedCapacity ? ' (est.)' : ''} capacity'
+                          : '${zone.predictedFree} / ${zone.capacity}${zone.hasEstimatedCapacity ? ' (est.)' : ''} free'
+                              '${zone.dataSource != null ? ' · ${dataSourceLabel(zone.dataSource)}' : ''}',
                       style: const TextStyle(fontSize: 12, color: Colors.black45),
                     ),
                   ],

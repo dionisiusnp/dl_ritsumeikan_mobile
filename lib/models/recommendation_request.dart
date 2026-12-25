@@ -8,6 +8,7 @@ class RecommendationRequest {
     required this.arrival,
     this.campusId,
     this.campusName,
+    this.campusTimezone,
     this.vehicleType = 'bicycle',
     this.buildingId,
     this.buildingName,
@@ -16,6 +17,7 @@ class RecommendationRequest {
   final DateTime arrival;
   final int? campusId;
   final String? campusName;
+  final String? campusTimezone;
   final String vehicleType;
   final int? buildingId;
   final String? buildingName;
@@ -24,6 +26,7 @@ class RecommendationRequest {
     DateTime? arrival,
     int? campusId,
     String? campusName,
+    String? campusTimezone,
     String? vehicleType,
     int? buildingId,
     String? buildingName,
@@ -32,6 +35,7 @@ class RecommendationRequest {
       arrival: arrival ?? this.arrival,
       campusId: campusId ?? this.campusId,
       campusName: campusName ?? this.campusName,
+      campusTimezone: campusTimezone ?? this.campusTimezone,
       vehicleType: vehicleType ?? this.vehicleType,
       buildingId: buildingId ?? this.buildingId,
       buildingName: buildingName ?? this.buildingName,
@@ -43,9 +47,11 @@ class RecommendationRequest {
       other is RecommendationRequest &&
       other.arrival == arrival &&
       other.campusId == campusId &&
+      other.campusTimezone == campusTimezone &&
       other.vehicleType == vehicleType &&
       other.buildingId == buildingId;
 
   @override
-  int get hashCode => Object.hash(arrival, campusId, vehicleType, buildingId);
+  int get hashCode =>
+      Object.hash(arrival, campusId, campusTimezone, vehicleType, buildingId);
 }

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/campus_time.dart';
 import '../../models/campus.dart';
 import '../../models/recommendation_request.dart';
 import '../../providers/campus_providers.dart';
@@ -16,17 +17,21 @@ class OnboardingScreen extends ConsumerStatefulWidget {
 }
 
 class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
-  DateTime _arrival = _defaultArrival();
   int? _campusId;
   String _campusName = 'Ritsumeikan University';
+  String? _campusTimezone = 'Asia/Tokyo';
   String _vehicleType = 'bicycle';
   int? _buildingId;
   String? _buildingName;
   bool _campusInitialized = false;
 
-  static DateTime _defaultArrival() {
-    final now = DateTime.now();
-    return DateTime(now.year, now.month, now.day, now.hour + 1, 0);
+  /// Campus-local calendar date (time component is always 00:00).
+  late DateTime _slotDate = _campusToday('Asia/Tokyo');
+  String _selectedSlot = '08:00';
+
+  static DateTime _campusToday(String? timezone) {
+    final now = nowAtCampus(timezone);
+    return DateTime(now.year, now.month, now.day);
   }
 
   @override
@@ -58,21 +63,18 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     }
   }
 
-  Future<void> _pickDate() async {
-    final date = await showDatePicker(
-      context: context,
-      initialDate: _arrival,
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 7)),
-    );
-    if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_arrival),
-    );
-    if (time == null || !mounted) return;
+  void _selectCampus(Campus campus) {
     setState(() {
-      _arrival = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+      _campusId = campus.id;
+      _campusName = campus.name;
+      _campusTimezone = campus.timezone;
+      _slotDate = _campusToday(campus.timezone);
+      _buildingId = null;
+      _buildingName = null;
+      final campusVehicles = campus.vehicleTypes;
+      if (campusVehicles.isNotEmpty && !campusVehicles.contains(_vehicleType)) {
+        _vehicleType = campusVehicles.first;
+      }
     });
   }
 
@@ -86,6 +88,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         _campusInitialized = true;
         _campusId = selected.id;
         _campusName = selected.name;
+        _campusTimezone = selected.timezone;
+        _slotDate = _campusToday(selected.timezone);
         final vehicles = selected.vehicleTypes;
         if (vehicles.isNotEmpty && !vehicles.contains(_vehicleType)) {
           _vehicleType = vehicles.first;
@@ -97,18 +101,32 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dateFmt = DateFormat('EEE, MMM d');
-    final timeFmt = DateFormat('HH:mm');
     final campusesAsync = ref.watch(campusesProvider);
-    final buildingsAsync = ref.watch(buildingsProvider(_campusId));
+    final slotsAsync = ref.watch(forecastSlotsProvider);
 
     final campuses = campusesAsync.valueOrNull ?? fallbackCampuses;
     _applyCampusDefaults(campuses);
     final selectedCampus =
         campuses.where((c) => c.id == _campusId).firstOrNull ?? campuses.firstOrNull;
+    final timezone = selectedCampus?.timezone ?? _campusTimezone;
+    final tzAbbr = campusTimezoneAbbr(timezone);
+    final slots = slotsAsync.valueOrNull ?? fallbackForecastSlots;
+    final validSlot = slots.contains(_selectedSlot);
+    final activeSlot = validSlot ? _selectedSlot : slots.first;
+    final buildingsAsync = ref.watch(buildingsProvider(_campusId));
     final vehicles = selectedCampus?.vehicleTypes.isNotEmpty == true
         ? selectedCampus!.vehicleTypes.toList()
         : ['bicycle', 'motorcycle'];
+
+    // Seven campus-local days match the backend's 7-day forecast horizon.
+    final campusToday = _campusToday(timezone);
+    final dates = List.generate(7, (i) => DateTime(
+          campusToday.year,
+          campusToday.month,
+          campusToday.day + i,
+        ));
+    final activeDate = dates.any((d) => d == _slotDate) ? _slotDate : dates.first;
+    final arrival = arrivalFromCampusSlot(activeDate, activeSlot, timezone);
 
     return Scaffold(
       body: SafeArea(
@@ -145,19 +163,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                   return ChoiceChip(
                     label: Text(campus.name),
                     selected: selected,
-                    onSelected: (_) {
-                      setState(() {
-                        _campusId = campus.id;
-                        _campusName = campus.name;
-                        _buildingId = null;
-                        _buildingName = null;
-                        final campusVehicles = campus.vehicleTypes;
-                        if (campusVehicles.isNotEmpty &&
-                            !campusVehicles.contains(_vehicleType)) {
-                          _vehicleType = campusVehicles.first;
-                        }
-                      });
-                    },
+                    onSelected: (_) => _selectCampus(campus),
                   );
                 }).toList(),
               ),
@@ -221,24 +227,55 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 'When do you arrive?',
                 style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Text(
-                'We\'ll predict which parking zone will have space.',
-                style: theme.textTheme.bodyMedium?.copyWith(color: Colors.black54),
+                'Forecasts are generated at ${slots.join(', ')} $tzAbbr (campus local time).',
+                style: theme.textTheme.bodySmall?.copyWith(color: Colors.black54),
               ),
               const SizedBox(height: 16),
+              Text('Day', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: dates.asMap().entries.map((entry) {
+                  final i = entry.key;
+                  final d = entry.value;
+                  final label = i == 0 ? 'Today' : DateFormat('EEE d/M').format(d);
+                  return ChoiceChip(
+                    label: Text(label),
+                    selected: d == activeDate,
+                    onSelected: (_) => setState(() => _slotDate = d),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 16),
+              Text('Arrival slot ($tzAbbr)', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: slots.map((slot) {
+                  return ChoiceChip(
+                    label: Text(slot),
+                    selected: slot == activeSlot,
+                    onSelected: (_) => setState(() => _selectedSlot = slot),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 20),
               _ArrivalCard(
-                date: dateFmt.format(_arrival),
-                time: timeFmt.format(_arrival),
-                onTap: _pickDate,
+                date: formatCampusDate(activeDate),
+                time: '$activeSlot $tzAbbr',
               ),
               const SizedBox(height: 28),
               FilledButton(
                 onPressed: () async {
                   final query = RecommendationRequest(
-                    arrival: _arrival,
+                    arrival: arrival,
                     campusId: selectedCampus?.id ?? _campusId,
                     campusName: selectedCampus?.name ?? _campusName,
+                    campusTimezone: timezone,
                     vehicleType: _vehicleType,
                     buildingId: _buildingId,
                     buildingName: _buildingName,
@@ -264,50 +301,39 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 }
 
 class _ArrivalCard extends StatelessWidget {
-  const _ArrivalCard({
-    required this.date,
-    required this.time,
-    required this.onTap,
-  });
+  const _ArrivalCard({required this.date, required this.time});
 
   final String date;
   final String time;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-        decoration: BoxDecoration(
-          border: Border.all(color: theme.colorScheme.primary, width: 1.5),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.access_time_rounded, color: theme.colorScheme.primary, size: 28),
-            const SizedBox(width: 16),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(date, style: theme.textTheme.bodySmall?.copyWith(color: Colors.black54)),
-                const SizedBox(height: 2),
-                Text(
-                  time,
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: theme.colorScheme.primary,
-                  ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+      decoration: BoxDecoration(
+        border: Border.all(color: theme.colorScheme.primary, width: 1.5),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.access_time_rounded, color: theme.colorScheme.primary, size: 28),
+          const SizedBox(width: 16),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(date, style: theme.textTheme.bodySmall?.copyWith(color: Colors.black54)),
+              const SizedBox(height: 2),
+              Text(
+                time,
+                style: theme.textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: theme.colorScheme.primary,
                 ),
-              ],
-            ),
-            const Spacer(),
-            Icon(Icons.edit_rounded, color: Colors.black38, size: 20),
-          ],
-        ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

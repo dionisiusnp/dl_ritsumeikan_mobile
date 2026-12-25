@@ -18,6 +18,7 @@ void main() {
       ProviderScope(
         overrides: [
           campusesProvider.overrideWith((ref) async => fallbackCampuses),
+          forecastSlotsProvider.overrideWith((ref) async => const ['08:00', '09:00']),
           buildingsProvider.overrideWith(
             (ref, campusId) async => <Building>[],
           ),
@@ -26,5 +27,9 @@ void main() {
       ),
     );
     expect(find.byType(MaterialApp), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Forecasts are generated at 08:00, 09:00 JST'), findsOneWidget);
+    expect(find.text('08:00'), findsWidgets);
+    expect(find.text('09:00'), findsOneWidget);
   });
 }

@@ -12,6 +12,28 @@ const fallbackCampuses = [
   Campus(id: 1, name: 'Ritsumeikan University', timezone: 'Asia/Tokyo'),
 ];
 
+/// Slots used when /app-settings cannot be reached. Matches the seeded
+/// `time_slots` setting and avoids offering arrivals with no forecast rows.
+const fallbackForecastSlots = ['07:30', '08:00', '08:30', '09:00', '09:30'];
+
+final forecastSlotsProvider = FutureProvider<List<String>>((ref) async {
+  final dio = ref.watch(dioProvider);
+  try {
+    final resp = await dio.get('/app-settings');
+    final slots = (resp.data['data']['time_slots'] as List<dynamic>?)
+        ?.map((e) => e.toString())
+        .where((s) => RegExp(r'^\d{2}:\d{2}$').hasMatch(s))
+        .toList();
+    if (slots != null && slots.isNotEmpty) {
+      slots.sort();
+      return slots;
+    }
+  } on DioException {
+    // Fall through to the known seeded slots.
+  }
+  return fallbackForecastSlots;
+});
+
 final campusesProvider = FutureProvider<List<Campus>>((ref) async {
   final dio = ref.watch(dioProvider);
   try {

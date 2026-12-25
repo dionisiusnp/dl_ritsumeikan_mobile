@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/campus_time.dart';
 import '../../core/theme.dart';
 import '../../models/recommendation.dart';
 import '../../models/recommendation_request.dart';
@@ -16,8 +17,9 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final result = ref.watch(recommendationProvider(query));
-    final timeFmt = DateFormat('HH:mm');
-    final arrival = query.arrival;
+    final localArrival = campusLocalTime(query.arrival, query.campusTimezone);
+    final timeLabel =
+        '${DateFormat('HH:mm').format(localArrival)} ${campusTimezoneAbbr(query.campusTimezone)}';
 
     return Scaffold(
       appBar: AppBar(
@@ -66,7 +68,7 @@ class HomeScreen extends ConsumerWidget {
       body: result.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => _ErrorView(error: e, onRetry: () => ref.invalidate(recommendationProvider(query))),
-        data: (data) => _ResultView(data: data, arrival: arrival, query: query, timeFmt: timeFmt),
+        data: (data) => _ResultView(data: data, timeLabel: timeLabel, query: query),
       ),
     );
   }
@@ -75,15 +77,13 @@ class HomeScreen extends ConsumerWidget {
 class _ResultView extends ConsumerWidget {
   const _ResultView({
     required this.data,
-    required this.arrival,
+    required this.timeLabel,
     required this.query,
-    required this.timeFmt,
   });
 
   final RecommendationResult data;
-  final DateTime arrival;
+  final String timeLabel;
   final RecommendationRequest query;
-  final DateFormat timeFmt;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -104,7 +104,7 @@ class _ResultView extends ConsumerWidget {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
               child: Text(
-                'Arrival at ${timeFmt.format(arrival)}'
+                'Arrival at $timeLabel'
                 '${query.campusName != null ? ' · ${query.campusName}' : ''}'
                 ' · ${vehicleLabel(query.vehicleType)}'
                 '${query.buildingName != null ? ' · to ${query.buildingName}' : ''}',

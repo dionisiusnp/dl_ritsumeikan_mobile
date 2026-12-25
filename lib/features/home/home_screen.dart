@@ -44,6 +44,7 @@ class HomeScreen extends ConsumerWidget {
                   'Available means at least 30% of slots are predicted free at your arrival time; Busy means 10–30%; Full means under 10%.\n\n'
                   'Zone capacities are estimates from parking photos unless the zone is marked measured.\n\n'
                   'Predictions may come from the ML model or from a historical baseline (labelled on screen). '
+                  'The baseline is served until at least 200 pooled real records exist for the XGBoost model. '
                   'Unknown means no prediction exists for that zone/time yet.',
                 ),
                 actions: [
@@ -151,6 +152,13 @@ class _DataBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDemo = dataSource != 'model';
+    final message = switch (dataSource) {
+      'baseline' =>
+        'Historical baseline in use — the XGBoost model activates after 200 pooled real records.',
+      'synthetic' => 'Synthetic data (prototype only) — not real observations.',
+      'unavailable' => 'No prediction available for some zones yet.',
+      _ => 'Stale data — predictions may be outdated',
+    };
     return Container(
       color: isDemo ? const Color(0xFFFFF3E0) : const Color(0xFFFFF8E1),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -164,9 +172,7 @@ class _DataBanner extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              isDemo
-                  ? '⚠️ Demo data — ML model not active'
-                  : '⚠️ Stale data — predictions may be outdated',
+              '⚠️ $message',
               style: const TextStyle(fontSize: 13, color: Color(0xFFE65100)),
             ),
           ),

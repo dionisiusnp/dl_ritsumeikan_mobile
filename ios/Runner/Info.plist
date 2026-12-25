@@ -13,6 +13,10 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>BikePark AI collectors use the camera to photograph parking zones for the research dataset.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>BikePark AI collectors choose parking-zone photos from the library to upload for the research dataset.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

@@ -1,5 +1,6 @@
 import 'package:go_router/go_router.dart';
 
+import '../features/collector/collector_screen.dart';
 import '../features/home/home_screen.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/zone_detail/zone_detail_screen.dart';
@@ -37,6 +38,10 @@ final appRouter = GoRouter(
         final query = requestFromExtra(state.extra)!;
         return HomeScreen(query: query);
       },
+    ),
+    GoRoute(
+      path: '/collector',
+      builder: (_, _) => const CollectorScreen(),
     ),
     GoRoute(
       path: '/map',

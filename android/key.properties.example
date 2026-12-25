@@ -1,0 +1,6 @@
+# Copy to android/key.properties (which is git-ignored) and fill in your
+# release keystore details to sign release builds. Never commit the real file.
+storePassword=change-me
+keyPassword=change-me
+keyAlias=bikepark
+storeFile=/absolute/path/to/bikepark-release.keystore

@@ -24,6 +24,11 @@ class HomeScreen extends ConsumerWidget {
         title: const Text('BikePark AI'),
         actions: [
           IconButton(
+            icon: const Icon(Icons.photo_camera_rounded),
+            tooltip: 'Collector photo upload',
+            onPressed: () => context.go('/collector'),
+          ),
+          IconButton(
             icon: const Icon(Icons.map_rounded),
             tooltip: 'Zone map',
             onPressed: () => context.go('/map', extra: query),

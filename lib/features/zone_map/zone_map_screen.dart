@@ -1,19 +1,17 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../../core/theme.dart';
 import '../../models/recommendation_request.dart';
 import '../../models/zone.dart';
 import '../../providers/campus_providers.dart';
 
-/// Schematic zone diagram for the selected campus/vehicle.
-///
-/// Zone coordinates in the backend are approximate campus-relative points,
-/// so this is drawn as a labelled diagram normalized to the stored
-/// coordinates — explicitly not a surveyed map.
+/// Real tile map (OpenStreetMap) of the zones for the selected
+/// campus/vehicle. Markers show the stored zone coordinates; zones without
+/// coordinates are listed below the map without a marker.
 class ZoneMapScreen extends ConsumerWidget {
   const ZoneMapScreen({super.key, required this.query});
 
@@ -29,9 +27,9 @@ class ZoneMapScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('Zone Map')),
       body: zonesAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(
+        error: (e, _) => const Center(
           child: Padding(
-            padding: const EdgeInsets.all(32),
+            padding: EdgeInsets.all(32),
             child: Text(
               'Could not load zones.\nCheck your connection and try again from Home.',
               textAlign: TextAlign.center,
@@ -53,15 +51,11 @@ class ZoneMapScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'Schematic diagram from stored zone coordinates (not to scale). Tap a zone for its forecast.',
+                    'Map tiles © OpenStreetMap contributors. Tap a marker or a zone below for its forecast.',
                     style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
                   const SizedBox(height: 12),
-                  SizedBox(
-                    height: 280,
-                    width: double.infinity,
-                    child: CustomPaint(painter: _ZoneDiagramPainter(zones)),
-                  ),
+                  _ZoneTileMap(zones: zones, query: query),
                   const SizedBox(height: 12),
                   ...zones.map(
                     (zone) => Card(
@@ -74,8 +68,8 @@ class ZoneMapScreen extends ConsumerWidget {
                         title: Text(zone.name),
                         subtitle: Text(
                           'Capacity ${zone.capacity}'
-                          '${zone.capacitySource != null && zone.capacitySource != 'measured' ? ' (estimated)' : ''}'
-                          '${zone.lat != null ? ' · ${zone.lat!.toStringAsFixed(4)}, ${zone.lng!.toStringAsFixed(4)}' : ''}',
+                          '${zone.hasEstimatedCapacity ? ' (estimated)' : ''}'
+                          '${zone.lat != null ? ' · ${zone.lat!.toStringAsFixed(4)}, ${zone.lng!.toStringAsFixed(4)}' : ' · no coordinates stored'}',
                         ),
                         trailing: const Icon(Icons.chevron_right_rounded),
                         onTap: () => context.go('/zones/${zone.id}', extra: query),
@@ -89,61 +83,82 @@ class ZoneMapScreen extends ConsumerWidget {
   }
 }
 
-class _ZoneDiagramPainter extends CustomPainter {
-  _ZoneDiagramPainter(this.zones);
+class _ZoneTileMap extends StatelessWidget {
+  const _ZoneTileMap({required this.zones, required this.query});
 
   final List<Zone> zones;
+  final RecommendationRequest query;
 
   @override
-  void paint(Canvas canvas, Size size) {
+  Widget build(BuildContext context) {
     final withCoords = zones.where((z) => z.lat != null && z.lng != null).toList();
-    if (withCoords.isEmpty) return;
-
-    final lats = withCoords.map((z) => z.lat!).toList();
-    final lngs = withCoords.map((z) => z.lng!).toList();
-    final minLat = lats.reduce(math.min), maxLat = lats.reduce(math.max);
-    final minLng = lngs.reduce(math.min), maxLng = lngs.reduce(math.max);
-    final latRange = (maxLat - minLat) == 0 ? 0.001 : (maxLat - minLat);
-    final lngRange = (maxLng - minLng) == 0 ? 0.001 : (maxLng - minLng);
-
-    final bounds = Rect.fromLTWH(8, 8, size.width - 16, size.height - 16);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(bounds, const Radius.circular(12)),
-      Paint()..color = const Color(0xFFF3F4F6),
-    );
-
-    for (final zone in withCoords) {
-      // Lat grows upward on a map; lng grows rightward.
-      final x = bounds.left + ((zone.lng! - minLng) / lngRange) * bounds.width;
-      final y = bounds.bottom - ((zone.lat! - minLat) / latRange) * bounds.height;
-      final center = Offset(x, y);
-
-      canvas.drawCircle(
-        center,
-        22,
-        Paint()..color = const Color(0xFFA50021).withAlpha(38),
-      );
-      canvas.drawCircle(center, 16, Paint()..color = const Color(0xFFA50021));
-
-      final textPainter = TextPainter(
-        text: TextSpan(
-          text: zone.code,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
+    if (withCoords.isEmpty) {
+      return const SizedBox(
+        height: 160,
+        child: Center(
+          child: Text(
+            'No zone coordinates stored yet — see the list below.',
+            style: TextStyle(color: Colors.black54),
           ),
         ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      textPainter.paint(
-        canvas,
-        Offset(center.dx - textPainter.width / 2, center.dy - textPainter.height / 2),
       );
     }
-  }
 
-  @override
-  bool shouldRepaint(covariant _ZoneDiagramPainter oldDelegate) =>
-      oldDelegate.zones != zones;
+    final centerLat = withCoords.map((z) => z.lat!).reduce((a, b) => a + b) / withCoords.length;
+    final centerLng = withCoords.map((z) => z.lng!).reduce((a, b) => a + b) / withCoords.length;
+
+    return SizedBox(
+      height: 340,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: FlutterMap(
+          options: MapOptions(
+            initialCenter: LatLng(centerLat, centerLng),
+            initialZoom: withCoords.length == 1 ? 17 : 15,
+            minZoom: 10,
+            maxZoom: 19,
+          ),
+          children: [
+            TileLayer(
+              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              userAgentPackageName: 'com.aliriatech.bikepark',
+            ),
+            MarkerLayer(
+              markers: withCoords
+                  .map(
+                    (zone) => Marker(
+                      point: LatLng(zone.lat!, zone.lng!),
+                      width: 44,
+                      height: 44,
+                      child: GestureDetector(
+                        onTap: () => context.go('/zones/${zone.id}', extra: query),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFA50021),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black26, blurRadius: 4),
+                            ],
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            zone.code,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
